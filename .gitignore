@@ -1,0 +1,94 @@
+# =========================
+# Dependencies
+# =========================
+node_modules/
+.pnp
+.pnp.js
+
+# =========================
+# Environment Variables
+# =========================
+.env
+.env.*
+# !.env.example
+
+# =========================
+# Build Outputs
+# =========================
+dist/
+build/
+out/
+
+# =========================
+# Testing & Coverage
+# =========================
+coverage/
+*.lcov
+.nyc_output/
+.jest-cache/
+lib-cov/
+
+# =========================
+# Logs
+# =========================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# =========================
+# Runtime Data
+# =========================
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# =========================
+# IDE & Editors
+# =========================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.sublime-workspace
+*.sublime-project
+
+# =========================
+# OS Files
+# =========================
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# =========================
+# Uploads & Temp (Local Dev)
+# =========================
+uploads/
+temp/
+.temp/
+.cache/
+*.tmp
+
+# =========================
+# Docker
+# =========================
+docker-compose.override.yml
+
+# =========================
+# Misc
+# =========================
+*.local
+.eslintcache
+.stylelintcache
+
+# =========================
+# Documentation (generated)
+# =========================
+FEATURE_VALIDATION.md
+VALIDATION_CHECKLIST.md

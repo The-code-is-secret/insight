@@ -1,0 +1,2956 @@
+# IIITM Insight - Technical Architecture & Design Document
+
+## Executive Summary
+
+This document outlines a production-ready architecture for IIITM Insight, designed for local development with seamless cloud migration capabilities. The system employs a microservices-ready monolithic architecture, leveraging modern best practices for scalability, security, and maintainability.
+
+---
+
+## 1. System Architecture
+
+### 1.1 High-Level Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                         CLIENT LAYER                             │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
+│  │   Web App    │  │  Mobile PWA  │  │  Admin Panel │          │
+│  │   (React)    │  │   (React)    │  │   (React)    │          │
+│  └──────────────┘  └──────────────┘  └──────────────┘          │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                    HTTPS / WebSocket
+                              │
+┌─────────────────────────────────────────────────────────────────┐
+│                      API GATEWAY LAYER                           │
+│  ┌────────────────────────────────────────────────────────────┐ │
+│  │   Nginx Reverse Proxy                                       │ │
+│  │   - Rate Limiting                                           │ │
+│  │   - Load Balancing                                          │ │
+│  │   - SSL Termination                                         │ │
+│  └────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────────┐
+│                    APPLICATION LAYER                             │
+│                                                                  │
+│  ┌────────────────────────────────────────────────────────────┐ │
+│  │              Node.js + Express.js API Server                │ │
+│  │                                                              │ │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        │ │
+│  │  │   Auth      │  │   Content   │  │   Social    │        │ │
+│  │  │   Service   │  │   Service   │  │   Service   │        │ │
+│  │  └─────────────┘  └─────────────┘  └─────────────┘        │ │
+│  │                                                              │ │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        │ │
+│  │  │ Marketplace │  │   Tools     │  │   Search    │        │ │
+│  │  │   Service   │  │   Service   │  │   Service   │        │ │
+│  │  └─────────────┘  └─────────────┘  └─────────────┘        │ │
+│  │                                                              │ │
+│  │  ┌─────────────┐  ┌─────────────┐                          │ │
+│  │  │   Collab    │  │ Notification│                          │ │
+│  │  │   Service   │  │   Service   │                          │ │
+│  │  └─────────────┘  └─────────────┘                          │ │
+│  └────────────────────────────────────────────────────────────┘ │
+│                                                                  │
+│  ┌────────────────────────────────────────────────────────────┐ │
+│  │              Background Job Processor                       │ │
+│  │              (Bull Queue + Redis)                           │ │
+│  │  - Email notifications                                      │ │
+│  │  - File processing                                          │ │
+│  │  - Search indexing                                          │ │
+│  │  - Analytics aggregation                                    │ │
+│  └────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────────┐
+│                      DATA LAYER                                  │
+│                                                                  │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐         │
+│  │  PostgreSQL  │  │    Redis     │  │  Elasticsearch│         │
+│  │              │  │              │  │              │         │
+│  │ - Users      │  │ - Sessions   │  │ - Full-text  │         │
+│  │ - Resources  │  │ - Cache      │  │   search     │         │
+│  │ - Reviews    │  │ - Job Queue  │  │ - Analytics  │         │
+│  │ - Marketplace│  │ - Real-time  │  │              │         │
+│  └──────────────┘  └──────────────┘  └──────────────┘         │
+│                                                                  │
+│  ┌──────────────┐  ┌──────────────┐                            │
+│  │   MongoDB    │  │   AWS S3 /   │                            │
+│  │              │  │   GCP Bucket │                            │
+│  │ - Activity   │  │              │                            │
+│  │   Feeds      │  │ - Files      │                            │
+│  │ - Logs       │  │ - Images     │                            │
+│  │ - Chats      │  │ - Documents  │                            │
+│  └──────────────┘  └──────────────┘                            │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 1.2 Technology Stack Selection
+
+**Backend Framework: Node.js + Express.js**
+- Justification: JavaScript ecosystem consistency, non-blocking I/O for real-time features, extensive middleware ecosystem, excellent for rapid development while maintaining performance
+
+**Primary Database: PostgreSQL 15+**
+- Structured data with complex relationships (users, roles, reviews, marketplace)
+- ACID compliance for transactional integrity
+- Rich query capabilities with JSON support for flexibility
+- Excellent indexing and full-text search capabilities
+
+**Caching Layer: Redis 7+**
+- Session management
+- Real-time data (online users, live notifications)
+- Rate limiting implementation
+- Job queue management (Bull/BullMQ)
+
+**Document Store: MongoDB 6+**
+- Activity feeds (flexible schema, rapid writes)
+- Chat messages (horizontal scalability)
+- Audit logs and analytics events
+- Notification history
+
+**Search Engine: Elasticsearch 8+**
+- Full-text search across notes, books, blogs, marketplace
+- Faceted search and filtering
+- Relevance scoring and ranking
+- Analytics and aggregations
+
+**Object Storage: AWS S3 or GCP Cloud Storage**
+- PDFs, documents, images
+- Versioning support
+- CDN integration ready
+- Cost-effective for large files
+
+**Real-time Communication: Socket.io**
+- WebSocket connections for live updates
+- Chat functionality
+- Notification delivery
+- Presence detection
+
+---
+
+## 2. Database Schema Design
+
+### 2.1 PostgreSQL Schema
+
+```sql
+-- USERS & AUTHENTICATION
+CREATE TABLE users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email VARCHAR(255) UNIQUE NOT NULL,
+    email_verified BOOLEAN DEFAULT FALSE,
+    password_hash VARCHAR(255) NOT NULL,
+    full_name VARCHAR(255) NOT NULL,
+    roll_number VARCHAR(50) UNIQUE NOT NULL,
+    branch_id INTEGER REFERENCES branches(id),
+    batch_year INTEGER NOT NULL,
+    profile_picture_url TEXT,
+    bio TEXT,
+    phone VARCHAR(20),
+    is_active BOOLEAN DEFAULT TRUE,
+    role VARCHAR(20) DEFAULT 'student', -- student, admin, moderator
+    reputation_score INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_login_at TIMESTAMP
+);
+
+CREATE TABLE social_links (
+    id SERIAL PRIMARY KEY,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    platform VARCHAR(50) NOT NULL, -- linkedin, github, twitter, portfolio
+    url TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE branches (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(10) UNIQUE NOT NULL, -- CSE, ECE, etc.
+    description TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE email_verification_tokens (
+    id SERIAL PRIMARY KEY,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    token VARCHAR(255) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    used BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE password_reset_tokens (
+    id SERIAL PRIMARY KEY,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    token VARCHAR(255) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    used BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ACADEMIC RESOURCES
+CREATE TABLE subjects (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    code VARCHAR(20) UNIQUE NOT NULL,
+    branch_id INTEGER REFERENCES branches(id),
+    semester INTEGER NOT NULL,
+    credits INTEGER,
+    description TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE notes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    subject_id INTEGER REFERENCES subjects(id),
+    uploaded_by UUID REFERENCES users(id),
+    file_url TEXT NOT NULL,
+    file_size BIGINT, -- bytes
+    file_type VARCHAR(50),
+    semester INTEGER,
+    batch_year INTEGER,
+    approval_status VARCHAR(20) DEFAULT 'pending', -- pending, approved, rejected
+    approved_by UUID REFERENCES users(id),
+    approval_date TIMESTAMP,
+    rejection_reason TEXT,
+    download_count INTEGER DEFAULT 0,
+    view_count INTEGER DEFAULT 0,
+    tags TEXT[], -- Array of tags
+    is_trending BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE note_requests (
+    id SERIAL PRIMARY KEY,
+    requested_by UUID REFERENCES users(id),
+    subject_id INTEGER REFERENCES subjects(id),
+    topic VARCHAR(255) NOT NULL,
+    description TEXT,
+    semester INTEGER,
+    urgency VARCHAR(20) DEFAULT 'medium', -- low, medium, high
+    status VARCHAR(20) DEFAULT 'open', -- open, fulfilled, closed
+    fulfilled_by UUID REFERENCES users(id),
+    fulfilled_note_id UUID REFERENCES notes(id),
+    upvotes INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE pyqs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    subject_id INTEGER REFERENCES subjects(id),
+    exam_type VARCHAR(50) NOT NULL, -- assessment1, assessment2, assessment3, final_exam
+    year INTEGER NOT NULL,
+    semester INTEGER NOT NULL,
+    batch_year INTEGER,
+    file_url TEXT NOT NULL,
+    uploaded_by UUID REFERENCES users(id),
+    approval_status VARCHAR(20) DEFAULT 'pending',
+    approved_by UUID REFERENCES users(id),
+    download_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE syllabi (
+    id SERIAL PRIMARY KEY,
+    subject_id INTEGER REFERENCES subjects(id),
+    batch_year INTEGER NOT NULL,
+    semester INTEGER NOT NULL,
+    file_url TEXT NOT NULL,
+    version INTEGER DEFAULT 1,
+    is_current BOOLEAN DEFAULT TRUE,
+    uploaded_by UUID REFERENCES users(id), -- Admin only
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE books (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title VARCHAR(500) NOT NULL,
+    author VARCHAR(500),
+    isbn VARCHAR(20) UNIQUE,
+    publisher VARCHAR(255),
+    edition VARCHAR(50),
+    publication_year INTEGER,
+    subject_id INTEGER REFERENCES subjects(id),
+    description TEXT,
+    cover_image_url TEXT,
+    language VARCHAR(50) DEFAULT 'English',
+    page_count INTEGER,
+    uploaded_by UUID REFERENCES users(id),
+    approval_status VARCHAR(20) DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE book_files (
+    id SERIAL PRIMARY KEY,
+    book_id UUID REFERENCES books(id) ON DELETE CASCADE,
+    file_url TEXT NOT NULL,
+    file_format VARCHAR(10) NOT NULL, -- pdf, epub, mobi
+    file_size BIGINT,
+    download_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- MARKETPLACE
+CREATE TABLE marketplace_listings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    seller_id UUID REFERENCES users(id),
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    category VARCHAR(50) NOT NULL, -- books, electronics, furniture, stationery, others
+    listing_type VARCHAR(20) NOT NULL, -- sell, rent, wanted
+    price DECIMAL(10, 2),
+    rental_duration VARCHAR(50), -- per_day, per_week, per_month, per_semester
+    condition VARCHAR(20), -- new, like_new, good, fair, poor
+    status VARCHAR(20) DEFAULT 'active', -- active, sold, rented, closed
+    view_count INTEGER DEFAULT 0,
+    is_negotiable BOOLEAN DEFAULT TRUE,
+    preferred_contact VARCHAR(20) DEFAULT 'in_app', -- in_app, phone, email
+    location VARCHAR(255),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    closed_at TIMESTAMP
+);
+
+CREATE TABLE listing_images (
+    id SERIAL PRIMARY KEY,
+    listing_id UUID REFERENCES marketplace_listings(id) ON DELETE CASCADE,
+    image_url TEXT NOT NULL,
+    display_order INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE marketplace_transactions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    listing_id UUID REFERENCES marketplace_listings(id),
+    buyer_id UUID REFERENCES users(id),
+    seller_id UUID REFERENCES users(id),
+    transaction_type VARCHAR(20), -- sale, rental
+    amount DECIMAL(10, 2),
+    status VARCHAR(20) DEFAULT 'initiated', -- initiated, completed, cancelled
+    completed_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE marketplace_reviews (
+    id SERIAL PRIMARY KEY,
+    transaction_id UUID REFERENCES marketplace_transactions(id),
+    reviewer_id UUID REFERENCES users(id),
+    reviewee_id UUID REFERENCES users(id),
+    rating INTEGER CHECK (rating >= 1 AND rating <= 5),
+    communication_rating INTEGER CHECK (communication_rating >= 1 AND communication_rating <= 5),
+    punctuality_rating INTEGER CHECK (punctuality_rating >= 1 AND punctuality_rating <= 5),
+    item_condition_rating INTEGER CHECK (item_condition_rating >= 1 AND item_condition_rating <= 5),
+    review_text TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- COMMUNITY & SOCIAL
+CREATE TABLE feed_posts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    author_id UUID REFERENCES users(id),
+    content TEXT NOT NULL,
+    post_type VARCHAR(20) DEFAULT 'regular', -- regular, announcement, poll
+    visibility VARCHAR(20) DEFAULT 'all', -- all, branch, batch
+    branch_id INTEGER REFERENCES branches(id),
+    batch_year INTEGER,
+    like_count INTEGER DEFAULT 0,
+    comment_count INTEGER DEFAULT 0,
+    share_count INTEGER DEFAULT 0,
+    is_pinned BOOLEAN DEFAULT FALSE,
+    is_reported BOOLEAN DEFAULT FALSE,
+    report_count INTEGER DEFAULT 0,
+    status VARCHAR(20) DEFAULT 'active', -- active, hidden, removed
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE post_images (
+    id SERIAL PRIMARY KEY,
+    post_id UUID REFERENCES feed_posts(id) ON DELETE CASCADE,
+    image_url TEXT NOT NULL,
+    display_order INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE post_likes (
+    id SERIAL PRIMARY KEY,
+    post_id UUID REFERENCES feed_posts(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(post_id, user_id)
+);
+
+CREATE TABLE post_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id UUID REFERENCES feed_posts(id) ON DELETE CASCADE,
+    author_id UUID REFERENCES users(id),
+    parent_comment_id UUID REFERENCES post_comments(id), -- For nested comments
+    content TEXT NOT NULL,
+    like_count INTEGER DEFAULT 0,
+    is_reported BOOLEAN DEFAULT FALSE,
+    status VARCHAR(20) DEFAULT 'active',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE blogs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    author_id UUID REFERENCES users(id),
+    title VARCHAR(500) NOT NULL,
+    slug VARCHAR(500) UNIQUE NOT NULL,
+    content TEXT NOT NULL,
+    excerpt TEXT,
+    cover_image_url TEXT,
+    category VARCHAR(100), -- technical, experience, career, campus_life
+    tags TEXT[],
+    upvote_count INTEGER DEFAULT 0,
+    downvote_count INTEGER DEFAULT 0,
+    view_count INTEGER DEFAULT 0,
+    comment_count INTEGER DEFAULT 0,
+    reading_time INTEGER, -- minutes
+    status VARCHAR(20) DEFAULT 'published', -- draft, published, archived
+    is_featured BOOLEAN DEFAULT FALSE,
+    published_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE blog_votes (
+    id SERIAL PRIMARY KEY,
+    blog_id UUID REFERENCES blogs(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    vote_type VARCHAR(10) NOT NULL, -- upvote, downvote
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(blog_id, user_id)
+);
+
+CREATE TABLE blog_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    blog_id UUID REFERENCES blogs(id) ON DELETE CASCADE,
+    author_id UUID REFERENCES users(id),
+    parent_comment_id UUID REFERENCES blog_comments(id),
+    content TEXT NOT NULL,
+    like_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- REVIEWS & RATINGS
+CREATE TABLE professors (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    designation VARCHAR(100),
+    branch_id INTEGER REFERENCES branches(id),
+    email VARCHAR(255),
+    specialization TEXT[],
+    overall_rating DECIMAL(3, 2) DEFAULT 0.0,
+    total_reviews INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE professor_reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    professor_id INTEGER REFERENCES professors(id),
+    reviewer_id UUID REFERENCES users(id), -- Anonymous to professors
+    subject_id INTEGER REFERENCES subjects(id),
+    academic_year VARCHAR(10), -- "2024-25"
+    teaching_quality_rating INTEGER CHECK (teaching_quality_rating >= 1 AND teaching_quality_rating <= 5),
+    accessibility_rating INTEGER CHECK (accessibility_rating >= 1 AND accessibility_rating <= 5),
+    grading_fairness_rating INTEGER CHECK (grading_fairness_rating >= 1 AND grading_fairness_rating <= 5),
+    course_content_rating INTEGER CHECK (course_content_rating >= 1 AND course_content_rating <= 5),
+    overall_rating DECIMAL(3, 2),
+    review_text TEXT,
+    would_take_again BOOLEAN,
+    attendance_mandatory BOOLEAN,
+    approval_status VARCHAR(20) DEFAULT 'pending', -- pending, approved, rejected
+    is_reported BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(professor_id, reviewer_id, subject_id, academic_year)
+);
+
+CREATE TABLE course_reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    subject_id INTEGER REFERENCES subjects(id),
+    reviewer_id UUID REFERENCES users(id),
+    batch_year INTEGER,
+    semester INTEGER,
+    difficulty_rating INTEGER CHECK (difficulty_rating >= 1 AND difficulty_rating <= 5),
+    workload_rating INTEGER CHECK (workload_rating >= 1 AND workload_rating <= 5),
+    career_relevance_rating INTEGER CHECK (career_relevance_rating >= 1 AND career_relevance_rating <= 5),
+    overall_rating DECIMAL(3, 2),
+    review_text TEXT,
+    tips TEXT,
+    prerequisites TEXT,
+    time_commitment_hours INTEGER,
+    approval_status VARCHAR(20) DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(subject_id, reviewer_id, batch_year)
+);
+
+-- COLLABORATION
+CREATE TABLE study_groups (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    subject_id INTEGER REFERENCES subjects(id),
+    created_by UUID REFERENCES users(id),
+    max_members INTEGER DEFAULT 10,
+    current_members INTEGER DEFAULT 1,
+    is_private BOOLEAN DEFAULT FALSE,
+    join_code VARCHAR(20) UNIQUE,
+    status VARCHAR(20) DEFAULT 'active', -- active, archived
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE study_group_members (
+    id SERIAL PRIMARY KEY,
+    group_id UUID REFERENCES study_groups(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    role VARCHAR(20) DEFAULT 'member', -- admin, moderator, member
+    joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(group_id, user_id)
+);
+
+CREATE TABLE study_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id UUID REFERENCES study_groups(id),
+    created_by UUID REFERENCES users(id),
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    scheduled_at TIMESTAMP NOT NULL,
+    duration_minutes INTEGER,
+    location VARCHAR(255),
+    meeting_link TEXT,
+    status VARCHAR(20) DEFAULT 'scheduled', -- scheduled, ongoing, completed, cancelled
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE project_listings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    creator_id UUID REFERENCES users(id),
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    domain VARCHAR(100), -- web, mobile, ml, data_science, etc.
+    required_skills TEXT[],
+    team_size INTEGER,
+    current_team_size INTEGER DEFAULT 1,
+    duration VARCHAR(50), -- "1 month", "1 semester"
+    commitment_level VARCHAR(20), -- low, medium, high
+    status VARCHAR(20) DEFAULT 'recruiting', -- recruiting, in_progress, completed, cancelled
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE project_applications (
+    id SERIAL PRIMARY KEY,
+    project_id UUID REFERENCES project_listings(id) ON DELETE CASCADE,
+    applicant_id UUID REFERENCES users(id),
+    skills_offered TEXT[],
+    message TEXT,
+    status VARCHAR(20) DEFAULT 'pending', -- pending, accepted, rejected
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE skill_exchanges (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES users(id),
+    skills_to_teach TEXT[] NOT NULL,
+    skills_to_learn TEXT[] NOT NULL,
+    availability TEXT,
+    preferred_mode VARCHAR(50), -- online, offline, both
+    status VARCHAR(20) DEFAULT 'active', -- active, paused, closed
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CAMPUS UTILITIES
+CREATE TABLE events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    event_type VARCHAR(50), -- technical_fest, workshop, club_activity, seminar
+    organizer VARCHAR(255),
+    venue VARCHAR(255),
+    event_date TIMESTAMP NOT NULL,
+    end_date TIMESTAMP,
+    registration_link TEXT,
+    cover_image_url TEXT,
+    tags TEXT[],
+    interested_count INTEGER DEFAULT 0,
+    going_count INTEGER DEFAULT 0,
+    created_by UUID REFERENCES users(id),
+    status VARCHAR(20) DEFAULT 'upcoming', -- upcoming, ongoing, completed, cancelled
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE event_responses (
+    id SERIAL PRIMARY KEY,
+    event_id UUID REFERENCES events(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    response_type VARCHAR(20) NOT NULL, -- interested, going
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(event_id, user_id)
+);
+
+CREATE TABLE lost_found_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reported_by UUID REFERENCES users(id),
+    item_type VARCHAR(20) NOT NULL, -- lost, found
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    category VARCHAR(100), -- electronics, documents, accessories, others
+    location VARCHAR(255),
+    date_reported DATE NOT NULL,
+    image_url TEXT,
+    contact_info TEXT,
+    status VARCHAR(20) DEFAULT 'active', -- active, claimed, expired
+    matched_with UUID REFERENCES lost_found_items(id),
+    expires_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE opportunities (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    posted_by UUID REFERENCES users(id),
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    opportunity_type VARCHAR(50) NOT NULL, -- internship, workshop, competition, scholarship
+    company_organization VARCHAR(255),
+    location VARCHAR(255),
+    deadline DATE,
+    application_link TEXT NOT NULL,
+    source_link TEXT, -- For verification
+    eligibility TEXT,
+    stipend VARCHAR(100),
+    tags TEXT[],
+    approval_status VARCHAR(20) DEFAULT 'pending',
+    view_count INTEGER DEFAULT 0,
+    bookmark_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- STUDENT TOOLS (stored user data)
+CREATE TABLE cgpa_records (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    semester INTEGER NOT NULL,
+    academic_year VARCHAR(10),
+    sgpa DECIMAL(4, 2),
+    cgpa DECIMAL(4, 2),
+    total_credits INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, semester, academic_year)
+);
+
+CREATE TABLE grade_entries (
+    id SERIAL PRIMARY KEY,
+    cgpa_record_id UUID REFERENCES cgpa_records(id) ON DELETE CASCADE,
+    subject_id INTEGER REFERENCES subjects(id),
+    grade VARCHAR(5) NOT NULL, -- A+, A, B+, etc.
+    credits INTEGER NOT NULL,
+    grade_points DECIMAL(3, 2),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE attendance_records (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    subject_id INTEGER REFERENCES subjects(id),
+    semester INTEGER NOT NULL,
+    academic_year VARCHAR(10),
+    total_classes INTEGER DEFAULT 0,
+    attended_classes INTEGER DEFAULT 0,
+    attendance_percentage DECIMAL(5, 2),
+    alert_threshold DECIMAL(5, 2) DEFAULT 75.00,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, subject_id, semester, academic_year)
+);
+
+CREATE TABLE attendance_logs (
+    id SERIAL PRIMARY KEY,
+    attendance_record_id UUID REFERENCES attendance_records(id) ON DELETE CASCADE,
+    date DATE NOT NULL,
+    status VARCHAR(20) NOT NULL, -- present, absent, leave
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE timetables (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    semester INTEGER NOT NULL,
+    academic_year VARCHAR(10),
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE timetable_slots (
+    id SERIAL PRIMARY KEY,
+    timetable_id UUID REFERENCES timetables(id) ON DELETE CASCADE,
+    subject_id INTEGER REFERENCES subjects(id),
+    day_of_week INTEGER NOT NULL, -- 0=Monday, 6=Sunday
+    start_time TIME NOT NULL,
+    end_time TIME NOT NULL,
+    room_number VARCHAR(50),
+    professor_id INTEGER REFERENCES professors(id),
+    slot_type VARCHAR(20) DEFAULT 'lecture', -- lecture, lab, tutorial
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- SYSTEM & MODERATION
+CREATE TABLE reports (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reporter_id UUID REFERENCES users(id),
+    reported_entity_type VARCHAR(50) NOT NULL, -- post, comment, blog, marketplace_listing, review
+    reported_entity_id UUID NOT NULL,
+    reason VARCHAR(100) NOT NULL,
+    description TEXT,
+    status VARCHAR(20) DEFAULT 'pending', -- pending, reviewing, resolved, dismissed
+    reviewed_by UUID REFERENCES users(id),
+    resolution_note TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP
+);
+
+CREATE TABLE notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    notification_type VARCHAR(50) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    message TEXT,
+    entity_type VARCHAR(50),
+    entity_id UUID,
+    is_read BOOLEAN DEFAULT FALSE,
+    read_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE admin_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    admin_id UUID REFERENCES users(id),
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(50),
+    entity_id UUID,
+    details JSONB,
+    ip_address INET,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- INDEXES for performance
+CREATE INDEX idx_users_email ON users(email);
+CREATE INDEX idx_users_roll_number ON users(roll_number);
+CREATE INDEX idx_users_branch_batch ON users(branch_id, batch_year);
+CREATE INDEX idx_notes_subject ON notes(subject_id);
+CREATE INDEX idx_notes_approval_status ON notes(approval_status);
+CREATE INDEX idx_notes_trending ON notes(is_trending);
+CREATE INDEX idx_marketplace_status ON marketplace_listings(status);
+CREATE INDEX idx_marketplace_category ON marketplace_listings(category);
+CREATE INDEX idx_feed_posts_created ON feed_posts(created_at DESC);
+CREATE INDEX idx_blogs_published ON blogs(published_at DESC);
+CREATE INDEX idx_events_date ON events(event_date);
+CREATE INDEX idx_notifications_user_read ON notifications(user_id, is_read);
+```
+
+### 2.2 MongoDB Collections Schema
+
+```javascript
+// activity_feeds collection - For fast feed generation
+{
+  _id: ObjectId,
+  userId: UUID,
+  activityType: String, // post_created, note_uploaded, comment_added, etc.
+  entityType: String,
+  entityId: UUID,
+  actorId: UUID,
+  actorName: String,
+  actorProfilePic: String,
+  content: Object,
+  timestamp: ISODate,
+  visibility: {
+    branches: [Number],
+    batches: [Number],
+    isPublic: Boolean
+  },
+  interactions: {
+    likes: Number,
+    comments: Number,
+    shares: Number
+  }
+}
+
+// chat_messages collection
+{
+  _id: ObjectId,
+  conversationId: String, // group_id for study groups
+  senderId: UUID,
+  senderName: String,
+  senderProfilePic: String,
+  messageType: String, // text, image, file, link
+  content: String,
+  attachments: [{
+    url: String,
+    type: String,
+    size: Number,
+    name: String
+  }],
+  replyTo: ObjectId,
+  isEdited: Boolean,
+  editedAt: ISODate,
+  isDeleted: Boolean,
+  readBy: [UUID],
+  timestamp: ISODate,
+  metadata: Object
+}
+
+// audit_logs collection
+{
+  _id: ObjectId,
+  userId: UUID,
+  action: String,
+  resourceType: String,
+  resourceId: UUID,
+  changes: Object, // Before and after state
+  ipAddress: String,
+  userAgent: String,
+  timestamp: ISODate,
+  sessionId: String
+}
+
+// notification_queue collection
+{
+  _id: ObjectId,
+  userId: UUID,
+  notificationType: String,
+  priority: String, // low, medium, high, urgent
+  title: String,
+  message: String,
+  data: Object,
+  channels: [String], // in_app, email, push
+  scheduledFor: ISODate,
+  sentAt: ISODate,
+  status: String, // pending, sent, failed
+  attempts: Number,
+  error: String
+}
+
+// search_analytics collection
+{
+  _id: ObjectId,
+  userId: UUID,
+  searchQuery: String,
+  searchType: String, // notes, books, marketplace, users, etc.
+  filters: Object,
+  resultsCount: Number,
+  clickedResults: [UUID],
+  timestamp: ISODate,
+  sessionId: String
+}
+```
+
+### 2.3 Redis Data Structures
+
+```
+// Session management
+sessions:{userId} -> Hash {
+  sessionId, token, device, ipAddress, lastActivity, expiresAt
+}
+
+// Online users presence
+online:users -> Set [userId1, userId2, ...]
+
+// Rate limiting
+ratelimit:{userId}:{endpoint} -> String (count) with TTL
+
+// Cache layers
+cache:user:{userId} -> JSON (TTL: 15 min)
+cache:notes:trending -> JSON (TTL: 1 hour)
+cache:feed:{userId}:{page} -> JSON (TTL: 5 min)
+
+// Real-time counters
+counter:notes:{noteId}:downloads -> Counter
+counter:blog:{blogId}:views -> Counter
+
+// Job queues (Bull)
+queue:email -> List
+queue:file_processing -> List
+queue:search_indexing -> List
+queue:notifications -> List
+```
+
+---
+
+## 3. Comprehensive API Design
+
+### 3.1 API Structure & Conventions
+
+**Base URL:** `http://localhost:5000/api/v1`
+
+**Authentication:** JWT Bearer Token
+```
+Authorization: Bearer <token>
+```
+
+**Response Format:**
+```json
+{
+  "success": true/false,
+  "data": {...},
+  "message": "Operation successful",
+  "errors": [...],
+  "meta": {
+    "page": 1,
+    "limit": 20,
+    "total": 100,
+    "totalPages": 5
+  }
+}
+```
+
+### 3.2 API Endpoints by Module
+
+#### **Authentication Module**
+
+```
+POST   /auth/register
+  Body: { email, password, fullName, rollNumber, branchId, batchYear }
+  Response: { message: "Verification email sent" }
+
+POST   /auth/verify-email
+  Body: { token }
+  Response: { user, accessToken, refreshToken }
+
+POST   /auth/login
+  Body: { email, password }
+  Response: { user, accessToken, refreshToken }
+
+POST   /auth/refresh-token
+  Body: { refreshToken }
+  Response: { accessToken }
+
+POST   /auth/forgot-password
+  Body: { email }
+  Response: { message: "Reset link sent" }
+
+POST   /auth/reset-password
+  Body: { token, newPassword }
+  Response: { message: "Password reset successful" }
+
+POST   /auth/logout
+  Headers: Authorization
+  Response: { message: "Logged out successfully" }
+
+GET    /auth/me
+  Headers: Authorization
+  Response: { user }
+```
+
+#### **User Profile Module**
+
+```
+GET    /users/profile/:userId
+  Response: { user, stats }
+
+PUT    /users/profile
+  Headers: Authorization
+  Body: { fullName, bio, phone, profilePicture }
+  Response: { user }
+
+POST   /users/profile/picture
+  Headers: Authorization
+  Body: FormData { image }
+  Response: { profilePictureUrl }
+
+GET    /users/profile/social-links
+  Headers: Authorization
+  Response: { socialLinks: [...] }
+
+POST   /users/profile/social-links
+  Headers: Authorization
+  Body: { platform, url }
+  Response: { socialLink }
+
+DELETE /users/profile/social-links/:id
+  Headers: Authorization
+  Response: { message }
+
+GET    /users/search
+  Query: { q, branch, batch, limit, page }
+  Response: { users: [...], meta }
+```
+
+#### **Academic Resources Module**
+
+```
+# Notes
+GET    /notes
+  Query: { subject, semester, branch, batch, status, trending, limit, page }
+  Response: { notes: [...], meta }
+
+GET    /notes/:id
+  Response: { note, relatedNotes: [...] }
+
+POST   /notes
+  Headers: Authorization
+  Body: FormData { title, description, subjectId, semester, file, tags }
+  Response: { note }
+
+PUT    /notes/:id
+  Headers: Authorization (Owner or Admin)
+  Body: { title, description, tags }
+  Response: { note }
+
+DELETE /notes/:id
+  Headers: Authorization (Owner or Admin)
+  Response: { message }
+
+POST   /notes/:id/download
+  Headers: Authorization
+  Response: { downloadUrl, expiresIn }
+
+POST   /notes/:id/approve
+  Headers: Authorization (Admin/Moderator)
+  Body: { approved, rejectionReason }
+  Response: { note }
+
+GET    /notes/trending
+  Query: { branch, semester, limit }
+  Response: { notes: [...] }
+
+# Note Requests
+GET    /note-requests
+  Query: { subject, semester, status, limit, page }
+  Response: { requests: [...], meta }
+
+POST   /note-requests
+  Headers: Authorization
+  Body: { subjectId, topic, description, semester, urgency }
+  Response: { request }
+
+POST   /note-requests/:id/upvote
+  Headers: Authorization
+  Response: { request }
+
+POST   /note-requests/:id/fulfill
+  Headers: Authorization
+  Body: { noteId }
+  Response: { request }
+
+# PYQs
+GET    /pyqs
+  Query: { subject, examType, year, semester, limit, page }
+  Response: { pyqs: [...], meta }
+
+POST   /pyqs
+  Headers: Authorization
+  Body: FormData { subjectId, examType, year, semester, file }
+  Response: { pyq }
+
+POST   /pyqs/:id/approve
+  Headers: Authorization (Admin/Moderator)
+  Response: { pyq }
+
+POST   /pyqs/:id/download
+  Headers: Authorization
+  Response: { downloadUrl }
+
+# Syllabus
+GET    /syllabi
+  Query: { branch, batch, semester }
+  Response: { syllabi: [...] }
+
+POST   /syllabi
+  Headers: Authorization (Admin)
+  Body: FormData { subjectId, batchYear, semester, file }
+  Response: { syllabus }
+
+PUT    /syllabi/:id
+  Headers: Authorization (Admin)
+  Body: FormData { file }
+  Response: { syllabus }
+
+# Books
+GET    /books
+  Query: { q, subject, author, isbn, limit, page }
+  Response: { books: [...], meta }
+
+GET    /books/:id
+  Response: { book, files: [...] }
+
+POST   /books
+  Headers: Authorization
+  Body: { title, author, isbn, publisher, edition, subjectId, description, coverImage }
+  Response: { book }
+
+POST   /books/:id/files
+  Headers: Authorization
+  Body: FormData { file, format }
+  Response: { bookFile }
+
+POST   /books/:id/approve
+  Headers: Authorization (Admin/Moderator)
+  Response: { book }
+
+POST   /books/:bookId/files/:fileId/download
+  Headers: Authorization
+  Response: { downloadUrl }
+```
+
+#### **Marketplace Module**
+
+```
+GET    /marketplace
+  Query: { category, listingType, minPrice, maxPrice, condition, q, limit, page }
+  Response: { listings: [...], meta }
+
+GET    /marketplace/:id
+  Response: { listing, seller, similarListings: [...] }
+
+POST   /marketplace
+  Headers: Authorization
+  Body: FormData { 
+    title, description, category, listingType, price, 
+    rentalDuration, condition, images, location, contactPreference 
+  }
+  Response: { listing }
+
+PUT    /marketplace/:id
+  Headers: Authorization (Owner)
+  Body: { title, description, price, status }
+  Response: { listing }
+
+DELETE /marketplace/:id
+  Headers: Authorization (Owner or Admin)
+  Response: { message }
+
+POST   /marketplace/:id/contact
+  Headers: Authorization
+  Body: { message }
+  Response: { message: "Contact request sent" }
+
+POST   /marketplace/:id/mark-sold
+  Headers: Authorization (Owner)
+  Body: { buyerId }
+  Response: { listing, transaction }
+
+GET    /marketplace/my-listings
+  Headers: Authorization
+  Query: { status, limit, page }
+  Response: { listings: [...], meta }
+
+GET    /marketplace/my-purchases
+  Headers: Authorization
+  Query: { limit, page }
+  Response: { transactions: [...], meta }
+
+# Reviews
+POST   /marketplace/transactions/:transactionId/review
+  Headers: Authorization
+  Body: { 
+    rating, communicationRating, punctualityRating, 
+    itemConditionRating, reviewText 
+  }
+  Response: { review }
+
+GET    /marketplace/users/:userId/reviews
+  Response: { reviews: [...], stats }
+```
+
+#### **Community Feed Module**
+
+```
+GET    /feed
+  Headers: Authorization
+  Query: { filter, branch, batch, limit, page }
+  Response: { posts: [...], meta }
+
+GET    /feed/:id
+  Response: { post, comments: [...] }
+
+POST   /feed
+  Headers: Authorization
+  Body: FormData { content, images, visibility, branchId, batchYear }
+  Response: { post }
+
+PUT    /feed/:id
+  Headers: Authorization (Owner or Admin)
+  Body: { content }
+  Response: { post }
+
+DELETE /feed/:id
+  Headers: Authorization (Owner or Admin)
+  Response: { message }
+
+POST   /feed/:id/like
+  Headers: Authorization
+  Response: { post }
+
+DELETE /feed/:id/like
+  Headers: Authorization
+  Response: { post }
+
+POST   /feed/:id/comments
+  Headers: Authorization
+  Body: { content, parentCommentId }
+  Response: { comment }
+
+PUT    /feed/comments/:commentId
+  Headers: Authorization (Owner)
+  Body: { content }
+  Response: { comment }
+
+DELETE /feed/comments/:commentId
+  Headers: Authorization (Owner or Admin)
+  Response: { message }
+
+POST   /feed/:id/pin
+  Headers: Authorization (Admin)
+  Response: { post }
+
+POST   /feed/:id/report
+  Headers: Authorization
+  Body: { reason, description }
+  Response: { message }
+```
+
+#### **Blogs Module**
+
+```
+GET    /blogs
+  Query: { category, tag, sort, limit, page }
+  Response: { blogs: [...], meta }
+
+GET    /blogs/featured
+  Response: { blogs: [...] }
+
+GET    /blogs/:slug
+  Response: { blog, author, relatedBlogs: [...] }
+
+POST   /blogs
+  Headers: Authorization
+  Body: { title, content, excerpt, coverImage, category, tags, status }
+  Response: { blog }
+
+PUT    /blogs/:id
+  Headers: Authorization (Owner)
+  Body: { title, content, excerpt, coverImage, category, tags }
+  Response: { blog }
+
+DELETE /blogs/:id
+  Headers: Authorization (Owner or Admin)
+  Response: { message }
+
+POST   /blogs/:id/vote
+  Headers: Authorization
+  Body: { voteType } // upvote or downvote
+  Response: { blog }
+
+POST   /blogs/:id/comments
+  Headers: Authorization
+  Body: { content, parentCommentId }
+  Response: { comment }
+
+GET    /blogs/:id/comments
+  Query: { limit, page }
+  Response: { comments: [...], meta }
+
+GET    /blogs/user/:userId
+  Query: { limit, page }
+  Response: { blogs: [...], meta }
+```
+
+#### **Reviews Module**
+
+```
+# Professor Reviews
+GET    /professors
+  Query: { branch, q, limit, page }
+  Response: { professors: [...], meta }
+
+GET    /professors/:id
+  Response: { professor, subjects: [...], stats }
+
+GET    /professors/:id/reviews
+  Query: { subject, limit, page }
+  Response: { reviews: [...], stats, meta }
+
+POST   /professors/:id/reviews
+  Headers: Authorization
+  Body: { 
+    subjectId, academicYear, teachingQuality, accessibility, 
+    gradingFairness, courseContent, overall, reviewText, 
+    wouldTakeAgain, attendanceMandatory 
+  }
+  Response: { review }
+
+PUT    /professors/reviews/:reviewId
+  Headers: Authorization (Owner)
+  Body: { ...ratings, reviewText }
+  Response: { review }
+
+POST   /professors/reviews/:reviewId/report
+  Headers: Authorization
+  Body: { reason }
+  Response: { message }
+
+# Course Reviews
+GET    /courses/:subjectId/reviews
+  Query: { batch, limit, page }
+  Response: { reviews: [...], stats, meta }
+
+POST   /courses/:subjectId/reviews
+  Headers: Authorization
+  Body: { 
+    batch, semester, difficulty, workload, careerRelevance, 
+    overall, reviewText, tips, prerequisites, timeCommitment 
+  }
+  Response: { review }
+```
+
+#### **Collaboration Module**
+
+```
+# Study Groups
+GET    /study-groups
+  Query: { subject, q, limit, page }
+  Response: { groups: [...], meta }
+
+GET    /study-groups/:id
+  Response: { group, members: [...], upcomingSessions: [...] }
+
+POST   /study-groups
+  Headers: Authorization
+  Body: { name, description, subjectId, maxMembers, isPrivate }
+  Response: { group, joinCode }
+
+PUT    /study-groups/:id
+  Headers: Authorization (Admin of group)
+  Body: { name, description, maxMembers }
+  Response: { group }
+
+POST   /study-groups/:id/join
+  Headers: Authorization
+  Body: { joinCode } // if private
+  Response: { group }
+
+POST   /study-groups/:id/leave
+  Headers: Authorization
+  Response: { message }
+
+POST   /study-groups/:id/remove-member
+  Headers: Authorization (Admin of group)
+  Body: { userId }
+  Response: { message }
+
+GET    /study-groups/:id/messages
+  Headers: Authorization
+  Query: { before, limit }
+  Response: { messages: [...] }
+
+POST   /study-groups/:id/messages
+  Headers: Authorization
+  Body: { content, attachments, replyTo }
+  Response: { message }
+
+# Study Sessions
+GET    /study-groups/:groupId/sessions
+  Response: { sessions: [...] }
+
+POST   /study-groups/:groupId/sessions
+  Headers: Authorization (Member)
+  Body: { title, description, scheduledAt, duration, location, meetingLink }
+  Response: { session }
+
+PUT    /study-sessions/:sessionId
+  Headers: Authorization (Creator)
+  Body: { title, description, scheduledAt, status }
+  Response: { session }
+
+DELETE /study-sessions/:sessionId
+  Headers: Authorization (Creator or Group Admin)
+  Response: { message }
+
+# Project Partner Finder
+GET    /projects
+  Query: { domain, skills, status, limit, page }
+  Response: { projects: [...], meta }
+
+GET    /projects/:id
+  Response: { project, creator, teamMembers: [...], applications: [...] }
+
+POST   /projects
+  Headers: Authorization
+  Body: { title, description, domain, requiredSkills, teamSize, duration, commitmentLevel }
+  Response: { project }
+
+PUT    /projects/:id
+  Headers: Authorization (Creator)
+  Body: { title, description, status }
+  Response: { project }
+
+POST   /projects/:id/apply
+  Headers: Authorization
+  Body: { skillsOffered, message }
+  Response: { application }
+
+PUT    /projects/:projectId/applications/:applicationId
+  Headers: Authorization (Creator)
+  Body: { status } // accepted or rejected
+  Response: { application }
+
+# Skill Exchange
+GET    /skill-exchange
+  Query: { teachingSkill, learningSkill, mode, limit, page }
+  Response: { exchanges: [...], meta }
+
+POST   /skill-exchange
+  Headers: Authorization
+  Body: { skillsToTeach, skillsToLearn, availability, preferredMode }
+  Response: { exchange }
+
+PUT    /skill-exchange/:id
+  Headers: Authorization (Owner)
+  Body: { skillsToTeach, skillsToLearn, availability, status }
+  Response: { exchange }
+
+POST   /skill-exchange/:id/connect
+  Headers: Authorization
+  Body: { message }
+  Response: { message: "Connection request sent" }
+```
+
+#### **Campus Utilities Module**
+
+```
+# Events
+GET    /events
+  Query: { type, upcoming, limit, page }
+  Response: { events: [...], meta }
+
+GET    /events/:id
+  Response: { event, interested: [...], going: [...] }
+
+POST   /events
+  Headers: Authorization
+  Body: { 
+    title, description, eventType, organizer, venue, 
+    eventDate, endDate, registrationLink, coverImage, tags 
+  }
+  Response: { event }
+
+PUT    /events/:id
+  Headers: Authorization (Creator or Admin)
+  Body: { title, description, venue, eventDate }
+  Response: { event }
+
+DELETE /events/:id
+  Headers: Authorization (Creator or Admin)
+  Response: { message }
+
+POST   /events/:id/response
+  Headers: Authorization
+  Body: { responseType } // interested or going
+  Response: { event }
+
+DELETE /events/:id/response
+  Headers: Authorization
+  Response: { event }
+
+GET    /events/my-events
+  Headers: Authorization
+  Query: { responseType, limit, page }
+  Response: { events: [...], meta }
+
+# Lost & Found
+GET    /lost-found
+  Query: { itemType, category, status, limit, page }
+  Response: { items: [...], meta }
+
+GET    /lost-found/:id
+  Response: { item, potentialMatches: [...] }
+
+POST   /lost-found
+  Headers: Authorization
+  Body: FormData { 
+    itemType, title, description, category, location, 
+    dateReported, image, contactInfo 
+  }
+  Response: { item }
+
+PUT    /lost-found/:id
+  Headers: Authorization (Owner)
+  Body: { status, matchedWith }
+  Response: { item }
+
+DELETE /lost-found/:id
+  Headers: Authorization (Owner or Admin)
+  Response: { message }
+
+# Opportunities
+GET    /opportunities
+  Query: { type, deadline, q, limit, page }
+  Response: { opportunities: [...], meta }
+
+GET    /opportunities/:id
+  Response: { opportunity }
+
+POST   /opportunities
+  Headers: Authorization
+  Body: { 
+    title, description, opportunityType, companyOrganization, 
+    location, deadline, applicationLink, sourceLink, 
+    eligibility, stipend, tags 
+  }
+  Response: { opportunity }
+
+PUT    /opportunities/:id
+  Headers: Authorization (Creator or Admin)
+  Body: { title, description, deadline }
+  Response: { opportunity }
+
+POST   /opportunities/:id/approve
+  Headers: Authorization (Admin/Moderator)
+  Response: { opportunity }
+
+POST   /opportunities/:id/bookmark
+  Headers: Authorization
+  Response: { message }
+
+DELETE /opportunities/:id/bookmark
+  Headers: Authorization
+  Response: { message }
+
+GET    /opportunities/bookmarked
+  Headers: Authorization
+  Query: { limit, page }
+  Response: { opportunities: [...], meta }
+```
+
+#### **Student Tools Module**
+
+```
+# CGPA Calculator
+GET    /tools/cgpa
+  Headers: Authorization
+  Response: { records: [...], overallCGPA }
+
+POST   /tools/cgpa
+  Headers: Authorization
+  Body: { 
+    semester, academicYear, 
+    grades: [{ subjectId, grade, credits }] 
+  }
+  Response: { record, sgpa, cgpa }
+
+PUT    /tools/cgpa/:recordId
+  Headers: Authorization
+  Body: { grades: [...] }
+  Response: { record, sgpa, cgpa }
+
+DELETE /tools/cgpa/:recordId
+  Headers: Authorization
+  Response: { message }
+
+POST   /tools/cgpa/calculate-target
+  Headers: Authorization
+  Body: { targetCGPA, remainingSemesters }
+  Response: { requiredSGPA, breakdown }
+
+# Attendance Tracker
+GET    /tools/attendance
+  Headers: Authorization
+  Query: { semester, academicYear }
+  Response: { records: [...] }
+
+GET    /tools/attendance/:recordId
+  Headers: Authorization
+  Response: { record, logs: [...] }
+
+POST   /tools/attendance
+  Headers: Authorization
+  Body: { subjectId, semester, academicYear, alertThreshold }
+  Response: { record }
+
+POST   /tools/attendance/:recordId/log
+  Headers: Authorization
+  Body: { date, status } // present, absent, leave
+  Response: { record, log }
+
+PUT    /tools/attendance/:recordId/log/:logId
+  Headers: Authorization
+  Body: { status }
+  Response: { record, log }
+
+DELETE /tools/attendance/:recordId
+  Headers: Authorization
+  Response: { message }
+
+# Timetable Manager
+GET    /tools/timetable
+  Headers: Authorization
+  Query: { semester, academicYear }
+  Response: { timetable, slots: [...] }
+
+POST   /tools/timetable
+  Headers: Authorization
+  Body: { semester, academicYear }
+  Response: { timetable }
+
+POST   /tools/timetable/:timetableId/slots
+  Headers: Authorization
+  Body: { 
+    subjectId, dayOfWeek, startTime, endTime, 
+    roomNumber, professorId, slotType 
+  }
+  Response: { slot }
+
+PUT    /tools/timetable/slots/:slotId
+  Headers: Authorization
+  Body: { startTime, endTime, roomNumber }
+  Response: { slot }
+
+DELETE /tools/timetable/slots/:slotId
+  Headers: Authorization
+  Response: { message }
+
+GET    /tools/timetable/:timetableId/week-view
+  Headers: Authorization
+  Response: { weekSchedule: {...} }
+```
+
+#### **Search & Discovery Module**
+
+```
+GET    /search
+  Query: { q, type, filters, limit, page }
+  types: notes, books, blogs, marketplace, users, projects, events
+  Response: { results: {...}, meta }
+
+GET    /search/suggestions
+  Query: { q, type }
+  Response: { suggestions: [...] }
+
+GET    /search/trending
+  Query: { type, period }
+  Response: { trending: [...] }
+```
+
+#### **Notifications Module**
+
+```
+GET    /notifications
+  Headers: Authorization
+  Query: { unread, type, limit, page }
+  Response: { notifications: [...], unreadCount, meta }
+
+PUT    /notifications/:id/read
+  Headers: Authorization
+  Response: { notification }
+
+PUT    /notifications/read-all
+  Headers: Authorization
+  Response: { message }
+
+DELETE /notifications/:id
+  Headers: Authorization
+  Response: { message }
+
+GET    /notifications/preferences
+  Headers: Authorization
+  Response: { preferences }
+
+PUT    /notifications/preferences
+  Headers: Authorization
+  Body: { 
+    emailNotifications, pushNotifications, 
+    notificationTypes: {...} 
+  }
+  Response: { preferences }
+```
+
+#### **Admin & Moderation Module**
+
+```
+# User Management
+GET    /admin/users
+  Headers: Authorization (Admin)
+  Query: { q, role, status, branch, batch, limit, page }
+  Response: { users: [...], meta }
+
+PUT    /admin/users/:userId/role
+  Headers: Authorization (Admin)
+  Body: { role }
+  Response: { user }
+
+PUT    /admin/users/:userId/status
+  Headers: Authorization (Admin)
+  Body: { isActive }
+  Response: { user }
+
+# Content Moderation
+GET    /admin/pending-approvals
+  Headers: Authorization (Admin/Moderator)
+  Query: { type, limit, page }
+  types: notes, pyqs, books, reviews, opportunities
+  Response: { items: [...], meta }
+
+GET    /admin/reports
+  Headers: Authorization (Admin/Moderator)
+  Query: { status, entityType, limit, page }
+  Response: { reports: [...], meta }
+
+PUT    /admin/reports/:reportId
+  Headers: Authorization (Admin/Moderator)
+  Body: { status, resolutionNote }
+  Response: { report }
+
+# Analytics
+GET    /admin/analytics/overview
+  Headers: Authorization (Admin)
+  Response: { 
+    totalUsers, activeUsers, newUsersThisWeek,
+    totalNotes, totalBooks, totalBlogs,
+    marketplaceListings, studyGroups
+  }
+
+GET    /admin/analytics/engagement
+  Headers: Authorization (Admin)
+  Query: { startDate, endDate }
+  Response: { 
+    dailyActiveUsers: [...],
+    contentUploads: [...],
+    toolUsage: {...}
+  }
+
+GET    /admin/analytics/content
+  Headers: Authorization (Admin)
+  Response: { 
+    topDownloadedNotes: [...],
+    trendingBlogs: [...],
+    popularSubjects: [...]
+  }
+
+# System Configuration
+GET    /admin/branches
+  Headers: Authorization (Admin)
+  Response: { branches: [...] }
+
+POST   /admin/branches
+  Headers: Authorization (Admin)
+  Body: { name, code, description }
+  Response: { branch }
+
+GET    /admin/subjects
+  Headers: Authorization (Admin)
+  Query: { branch, semester }
+  Response: { subjects: [...] }
+
+POST   /admin/subjects
+  Headers: Authorization (Admin)
+  Body: { name, code, branchId, semester, credits, description }
+  Response: { subject }
+
+POST   /admin/professors
+  Headers: Authorization (Admin)
+  Body: { name, designation, branchId, email, specialization }
+  Response: { professor }
+```
+
+---
+
+## 4. Detailed File Structure
+
+```
+iiitm-insight/
+│
+├── client/                              # React Frontend
+│   ├── public/
+│   │   ├── index.html
+│   │   ├── favicon.ico
+│   │   ├── manifest.json
+│   │   └── robots.txt
+│   │
+│   ├── src/
+│   │   ├── assets/                      # Static assets
+│   │   │   ├── images/
+│   │   │   ├── icons/
+│   │   │   └── fonts/
+│   │   │
+│   │   ├── components/                  # Reusable components
+│   │   │   ├── common/
+│   │   │   │   ├── Button.jsx
+│   │   │   │   ├── Input.jsx
+│   │   │   │   ├── Modal.jsx
+│   │   │   │   ├── Dropdown.jsx
+│   │   │   │   ├── Card.jsx
+│   │   │   │   ├── Loading.jsx
+│   │   │   │   ├── EmptyState.jsx
+│   │   │   │   └── ErrorBoundary.jsx
+│   │   │   │
+│   │   │   ├── layout/
+│   │   │   │   ├── Header.jsx
+│   │   │   │   ├── Sidebar.jsx
+│   │   │   │   ├── Footer.jsx
+│   │   │   │   ├── MobileNav.jsx
+│   │   │   │   └── Container.jsx
+│   │   │   │
+│   │   │   ├── auth/
+│   │   │   │   ├── LoginForm.jsx
+│   │   │   │   ├── SignupForm.jsx
+│   │   │   │   ├── ForgotPasswordForm.jsx
+│   │   │   │   └── ProtectedRoute.jsx
+│   │   │   │
+│   │   │   ├── profile/
+│   │   │   │   ├── ProfileCard.jsx
+│   │   │   │   ├── ProfileEditor.jsx
+│   │   │   │   ├── SocialLinks.jsx
+│   │   │   │   └── ReputationBadge.jsx
+│   │   │   │
+│   │   │   ├── notes/
+│   │   │   │   ├── NoteCard.jsx
+│   │   │   │   ├── NoteUploader.jsx
+│   │   │   │   ├── NoteFilters.jsx
+│   │   │   │   ├── NoteRequestCard.jsx
+│   │   │   │   └── TrendingNotes.jsx
+│   │   │   │
+│   │   │   ├── marketplace/
+│   │   │   │   ├── ListingCard.jsx
+│   │   │   │   ├── ListingForm.jsx
+│   │   │   │   ├── ImageUploader.jsx
+│   │   │   │   ├── ReviewForm.jsx
+│   │   │   │   └── SellerProfile.jsx
+│   │   │   │
+│   │   │   ├── feed/
+│   │   │   │   ├── PostCard.jsx
+│   │   │   │   ├── PostComposer.jsx
+│   │   │   │   ├── CommentSection.jsx
+│   │   │   │   └── FeedFilters.jsx
+│   │   │   │
+│   │   │   ├── blogs/
+│   │   │   │   ├── BlogCard.jsx
+│   │   │   │   ├── BlogEditor.jsx
+│   │   │   │   ├── RichTextEditor.jsx
+│   │   │   │   ├── BlogComments.jsx
+│   │   │   │   └── VoteButtons.jsx
+│   │   │   │
+│   │   │   ├── reviews/
+│   │   │   │   ├── ProfessorCard.jsx
+│   │   │   │   ├── ReviewForm.jsx
+│   │   │   │   ├── RatingStars.jsx
+│   │   │   │   └── ReviewsList.jsx
+│   │   │   │
+│   │   │   ├── collaboration/
+│   │   │   │   ├── StudyGroupCard.jsx
+│   │   │   │   ├── ChatWindow.jsx
+│   │   │   │   ├── ProjectCard.jsx
+│   │   │   │   └── SkillExchangeCard.jsx
+│   │   │   │
+│   │   │   ├── tools/
+│   │   │   │   ├── CGPACalculator.jsx
+│   │   │   │   ├── AttendanceTracker.jsx
+│   │   │   │   ├── TimetableView.jsx
+│   │   │   │   └── GradeInput.jsx
+│   │   │   │
+│   │   │   ├── utilities/
+│   │   │   │   ├── EventCard.jsx
+│   │   │   │   ├── LostFoundCard.jsx
+│   │   │   │   ├── OpportunityCard.jsx
+│   │   │   │   └── Calendar.jsx
+│   │   │   │
+│   │   │   ├── search/
+│   │   │   │   ├── SearchBar.jsx
+│   │   │   │   ├── SearchResults.jsx
+│   │   │   │   ├── FilterPanel.jsx
+│   │   │   │   └── SearchSuggestions.jsx
+│   │   │   │
+│   │   │   ├── notifications/
+│   │   │   │   ├── NotificationBell.jsx
+│   │   │   │   ├── NotificationDropdown.jsx
+│   │   │   │   └── NotificationItem.jsx
+│   │   │   │
+│   │   │   └── admin/
+│   │   │       ├── DashboardStats.jsx
+│   │   │       ├── UserManagementTable.jsx
+│   │   │       ├── ContentModerationQueue.jsx
+│   │   │       ├── AnalyticsCharts.jsx
+│   │   │       └── ReportsTable.jsx
+│   │   │
+│   │   ├── pages/                       # Page components
+│   │   │   ├── Home.jsx
+│   │   │   ├── Login.jsx
+│   │   │   ├── Signup.jsx
+│   │   │   ├── EmailVerification.jsx
+│   │   │   ├── Profile.jsx
+│   │   │   ├── EditProfile.jsx
+│   │   │   │
+│   │   │   ├── notes/
+│   │   │   │   ├── NotesHome.jsx
+│   │   │   │   ├── NoteDetails.jsx
+│   │   │   │   ├── UploadNotes.jsx
+│   │   │   │   └── NoteRequests.jsx
+│   │   │   │
+│   │   │   ├── marketplace/
+│   │   │   │   ├── MarketplaceHome.jsx
+│   │   │   │   ├── ListingDetails.jsx
+│   │   │   │   ├── CreateListing.jsx
+│   │   │   │   ├── MyListings.jsx
+│   │   │   │   └── MyPurchases.jsx
+│   │   │   │
+│   │   │   ├── community/
+│   │   │   │   ├── Feed.jsx
+│   │   │   │   ├── PostDetails.jsx
+│   │   │   │   └── CreatePost.jsx
+│   │   │   │
+│   │   │   ├── blogs/
+│   │   │   │   ├── BlogsHome.jsx
+│   │   │   │   ├── BlogDetails.jsx
+│   │   │   │   ├── CreateBlog.jsx
+│   │   │   │   └── MyBlogs.jsx
+│   │   │   │
+│   │   │   ├── reviews/
+│   │   │   │   ├── Professors.jsx
+│   │   │   │   ├── ProfessorDetails.jsx
+│   │   │   │   ├── WriteProfessorReview.jsx
+│   │   │   │   ├── Courses.jsx
+│   │   │   │   └── WriteCourseReview.jsx
+│   │   │   │
+│   │   │   ├── collaboration/
+│   │   │   │   ├── StudyGroups.jsx
+│   │   │   │   ├── StudyGroupDetails.jsx
+│   │   │   │   ├── Projects.jsx
+│   │   │   │   ├── ProjectDetails.jsx
+│   │   │   │   └── SkillExchange.jsx
+│   │   │   │
+│   │   │   ├── tools/
+│   │   │   │   ├── CGPACalculatorPage.jsx
+│   │   │   │   ├── AttendancePage.jsx
+│   │   │   │   └── TimetablePage.jsx
+│   │   │   │
+│   │   │   ├── utilities/
+│   │   │   │   ├── Events.jsx
+│   │   │   │   ├── EventDetails.jsx
+│   │   │   │   ├── LostFound.jsx
+│   │   │   │   └── Opportunities.jsx
+│   │   │   │
+│   │   │   ├── search/
+│   │   │   │   └── SearchResults.jsx
+│   │   │   │
+│   │   │   ├── admin/
+│   │   │   │   ├── Dashboard.jsx
+│   │   │   │   ├── Users.jsx
+│   │   │   │   ├── Approvals.jsx
+│   │   │   │   ├── Reports.jsx
+│   │   │   │   ├── Analytics.jsx
+│   │   │   │   └── Settings.jsx
+│   │   │   │
+│   │   │   └── NotFound.jsx
+│   │   │
+│   │   ├── hooks/                       # Custom React hooks
+│   │   │   ├── useAuth.js
+│   │   │   ├── useDebounce.js
+│   │   │   ├── useInfiniteScroll.js
+│   │   │   ├── useWebSocket.js
+│   │   │   ├── useLocalStorage.js
+│   │   │   ├── useNotifications.js
+│   │   │   └── useFileUpload.js
+│   │   │
+│   │   ├── context/                     # React Context providers
+│   │   │   ├── AuthContext.jsx
+│   │   │   ├── ThemeContext.jsx
+│   │   │   ├── NotificationContext.jsx
+│   │   │   └── SocketContext.jsx
+│   │   │
+│   │   ├── services/                    # API service layer
+│   │   │   ├── api.js                   # Axios instance
+│   │   │   ├── authService.js
+│   │   │   ├── notesService.js
+│   │   │   ├── marketplaceService.js
+│   │   │   ├── feedService.js
+│   │   │   ├── blogService.js
+│   │   │   ├── reviewService.js
+│   │   │   ├── collaborationService.js
+│   │   │   ├── toolsService.js
+│   │   │   ├── utilitiesService.js
+│   │   │   ├── searchService.js
+│   │   │   ├── uploadService.js
+│   │   │   └── adminService.js
+│   │   │
+│   │   ├── utils/                       # Utility functions
+│   │   │   ├── constants.js
+│   │   │   ├── validators.js
+│   │   │   ├── formatters.js
+│   │   │   ├── dateHelpers.js
+│   │   │   ├── fileHelpers.js
+│   │   │   └── errorHandler.js
+│   │   │
+│   │   ├── store/                       # State management (Redux/Zustand)
+│   │   │   ├── index.js
+│   │   │   ├── slices/
+│   │   │   │   ├── authSlice.js
+│   │   │   │   ├── notesSlice.js
+│   │   │   │   ├── feedSlice.js
+│   │   │   │   └── notificationSlice.js
+│   │   │   └── middleware.js
+│   │   │
+│   │   ├── routes/                      # Route configuration
+│   │   │   └── index.jsx
+│   │   │
+│   │   ├── styles/                      # Global styles
+│   │   │   ├── index.css
+│   │   │   ├── tailwind.css
+│   │   │   └── animations.css
+│   │   │
+│   │   ├── App.jsx
+│   │   ├── index.js
+│   │   └── setupTests.js
+│   │
+│   ├── .env.example
+│   ├── .gitignore
+│   ├── package.json
+│   ├── tailwind.config.js
+│   ├── postcss.config.js
+│   └── README.md
+│
+├── server/                              # Node.js Backend
+│   ├── src/
+│   │   ├── config/                      # Configuration files
+│   │   │   ├── database.js              # PostgreSQL, MongoDB, Redis config
+│   │   │   ├── elasticsearch.js
+│   │   │   ├── storage.js               # AWS S3 / GCP config
+│   │   │   ├── email.js                 # Nodemailer config
+│   │   │   ├── jwt.js
+│   │   │   ├── logger.js                # Winston logger
+│   │   │   └── constants.js
+│   │   │
+│   │   ├── models/                      # Database models
+│   │   │   ├── postgres/                # Sequelize models
+│   │   │   │   ├── User.js
+│   │   │   │   ├── Note.js
+│   │   │   │   ├── MarketplaceListing.js
+│   │   │   │   ├── FeedPost.js
+│   │   │   │   ├── Blog.js
+│   │   │   │   ├── Professor.js
+│   │   │   │   ├── Review.js
+│   │   │   │   ├── StudyGroup.js
+│   │   │   │   ├── Event.js
+│   │   │   │   └── index.js
+│   │   │   │
+│   │   │   └── mongodb/                 # Mongoose models
+│   │   │       ├── ActivityFeed.js
+│   │   │       ├── ChatMessage.js
+│   │   │       ├── AuditLog.js
+│   │   │       └── NotificationQueue.js
+│   │   │
+│   │   ├── controllers/                 # Request handlers
+│   │   │   ├── authController.js
+│   │   │   ├── userController.js
+│   │   │   ├── notesController.js
+│   │   │   ├── pyqController.js
+│   │   │   ├── syllabusController.js
+│   │   │   ├── booksController.js
+│   │   │   ├── marketplaceController.js
+│   │   │   ├── feedController.js
+│   │   │   ├── blogController.js
+│   │   │   ├── reviewController.js
+│   │   │   ├── collaborationController.js
+│   │   │   ├── toolsController.js
+│   │   │   ├── utilitiesController.js
+│   │   │   ├── searchController.js
+│   │   │   ├── notificationController.js
+│   │   │   └── adminController.js
+│   │   │
+│   │   ├── services/                    # Business logic layer
+│   │   │   ├── authService.js
+│   │   │   ├── userService.js
+│   │   │   ├── notesService.js
+│   │   │   ├── marketplaceService.js
+│   │   │   ├── feedService.js
+│   │   │   ├── blogService.js
+│   │   │   ├── reviewService.js
+│   │   │   ├── collaborationService.js
+│   │   │   ├── toolsService.js
+│   │   │   ├── searchService.js
+│   │   │   ├── notificationService.js
+│   │   │   ├── emailService.js
+│   │   │   ├── storageService.js        # S3/GCP storage
+│   │   │   ├── cacheService.js          # Redis caching
+│   │   │   └── analyticsService.js
+│   │   │
+│   │   ├── middleware/                  # Express middleware
+│   │   │   ├── auth.js                  # JWT verification
+│   │   │   ├── validation.js            # Request validation
+│   │   │   ├── errorHandler.js
+│   │   │   ├── rateLimiter.js
+│   │   │   ├── fileUpload.js            # Multer config
+│   │   │   ├── pagination.js
+│   │   │   ├── roleCheck.js
+│   │   │   └── logging.js
+│   │   │
+│   │   ├── routes/                      # Route definitions
+│   │   │   ├── index.js
+│   │   │   ├── auth.routes.js
+│   │   │   ├── users.routes.js
+│   │   │   ├── notes.routes.js
+│   │   │   ├── marketplace.routes.js
+│   │   │   ├── feed.routes.js
+│   │   │   ├── blogs.routes.js
+│   │   │   ├── reviews.routes.js
+│   │   │   ├── collaboration.routes.js
+│   │   │   ├── tools.routes.js
+│   │   │   ├── utilities.routes.js
+│   │   │   ├── search.routes.js
+│   │   │   ├── notifications.routes.js
+│   │   │   └── admin.routes.js
+│   │   │
+│   │   ├── validators/                  # Input validation schemas
+│   │   │   ├── authValidator.js
+│   │   │   ├── notesValidator.js
+│   │   │   ├── marketplaceValidator.js
+│   │   │   ├── blogValidator.js
+│   │   │   └── reviewValidator.js
+│   │   │
+│   │   ├── jobs/                        # Background jobs
+│   │   │   ├── emailJobs.js
+│   │   │   ├── fileProcessingJobs.js
+│   │   │   ├── searchIndexingJobs.js
+│   │   │   ├── analyticsJobs.js
+│   │   │   ├── cleanupJobs.js
+│   │   │   └── index.js
+│   │   │
+│   │   ├── websocket/                   # Socket.io handlers
+│   │   │   ├── index.js
+│   │   │   ├── chatHandlers.js
+│   │   │   ├── notificationHandlers.js
+│   │   │   └── presenceHandlers.js
+│   │   │
+│   │   ├── utils/                       # Utility functions
+│   │   │   ├── helpers.js
+│   │   │   ├── validators.js
+│   │   │   ├── formatters.js
+│   │   │   ├── encryption.js
+│   │   │   ├── fileUtils.js
+│   │   │   └── errorUtils.js
+│   │   │
+│   │   ├── migrations/                  # Database migrations
+│   │   │   └── [timestamp]_create_tables.js
+│   │   │
+│   │   ├── seeders/                     # Database seeders
+│   │   │   ├── branches.seed.js
+│   │   │   ├── subjects.seed.js
+│   │   │   └── admin.seed.js
+│   │   │
+│   │   ├── tests/                       # Test files
+│   │   │   ├── unit/
+│   │   │   ├── integration/
+│   │   │   └── e2e/
+│   │   │
+│   │   ├── app.js                       # Express app setup
+│   │   └── server.js                    # Server entry point
+│   │
+│   ├── .env.example
+│   ├── .gitignore
+│   ├── package.json
+│   ├── jest.config.js
+│   └── README.md
+│
+├── docker/                              # Docker configuration
+│   ├── docker-compose.yml
+│   ├── docker-compose.prod.yml
+│   ├── Dockerfile.client
+│   ├── Dockerfile.server
+│   ├── nginx/
+│   │   └── nginx.conf
+│   └── scripts/
+│       ├── init-db.sh
+│       └── setup.sh
+│
+├── docs/                                # Documentation
+│   ├── API.md
+│   ├── ARCHITECTURE.md
+│   ├── DEPLOYMENT.md
+│   ├── CONTRIBUTING.md
+│   └── USER_GUIDE.md
+│
+├── scripts/                             # Utility scripts
+│   ├── seed-database.js
+│   ├── backup.sh
+│   └── deploy.sh
+│
+├── .gitignore
+├── .dockerignore
+├── README.md
+└── LICENSE
+```
+
+---
+
+## 5. UI/UX Flow & Screen Architecture
+
+### 5.1 Authentication Flow
+
+```
+Landing Page
+    │
+    ├─→ Sign Up
+    │   ├─→ Email verification form
+    │   ├─→ Check email (verification sent)
+    │   └─→ Email verification link → Complete profile → Dashboard
+    │
+    └─→ Login
+        ├─→ Dashboard (successful)
+        └─→ Forgot password → Reset email → New password → Login
+```
+
+### 5.2 Main Navigation Structure
+
+```
+Header/Sidebar Navigation:
+├─ Home/Dashboard
+├─ Academic Resources ▼
+│  ├─ Notes
+│  ├─ PYQs
+│  ├─ Syllabus
+│  └─ Books
+├─ Marketplace
+├─ Community ▼
+│  ├─ Feed
+│  └─ Blogs
+├─ Reviews ▼
+│  ├─ Professors
+│  └─ Courses
+├─ Collaboration ▼
+│  ├─ Study Groups
+│  ├─ Project Partners
+│  └─ Skill Exchange
+├─ Tools ▼
+│  ├─ CGPA Calculator
+│  ├─ Attendance Tracker
+│  └─ Timetable
+├─ Campus ▼
+│  ├─ Events
+│  ├─ Lost & Found
+│  └─ Opportunities
+├─ Search (Global)
+├─ Notifications
+└─ Profile Menu ▼
+   ├─ My Profile
+   ├─ Settings
+   ├─ My Content
+   └─ Logout
+```
+
+### 5.3 Key Screen Flows
+
+#### **Notes Flow**
+```
+Notes Home Page
+├─ Filters (Branch, Semester, Subject, Trending)
+├─ Search bar
+├─ Note cards with preview
+│
+Click Note Card
+└─→ Note Details Page
+    ├─ File preview/download
+    ├─ Details (subject, semester, uploader)
+    ├─ Download button
+    ├─ Related notes
+    └─ Report option
+
+Upload Notes Button
+└─→ Upload Form
+    ├─ Subject selection
+    ├─ File upload (drag & drop)
+    ├─ Title, description, tags
+    └─ Submit for approval → Pending status
+```
+
+#### **Marketplace Flow**
+```
+Marketplace Home
+├─ Category filters
+├─ Search & sort options
+├─ Listing cards (image, title, price, condition)
+│
+Click Listing
+└─→ Listing Details
+    ├─ Image carousel
+    ├─ Full description
+    ├─ Seller profile preview
+    ├─ Contact seller button → In-app message
+    └─ Similar listings
+
+Create Listing Button
+└─→ Listing Form
+    ├─ Category selection
+    ├─ Upload images (up to 5)
+    ├─ Title, description, price
+    ├─ Condition, negotiability
+    └─ Publish → Active listing
+```
+
+#### **Feed Flow**
+```
+Community Feed
+├─ Filter (All, My Branch, My Batch)
+├─ Create post button
+├─ Post cards with images
+│   ├─ Like, Comment, Share
+│   └─ Author profile link
+│
+Create Post
+└─→ Post Composer
+    ├─ Text editor
+    ├─ Image upload (optional)
+    ├─ Visibility settings
+    └─ Publish
+
+Click Post
+└─→ Post Details
+    ├─ Full post content
+    ├─ Comment section
+    ├─ Reply to comments
+    └─ Report option
+```
+
+#### **Blog Flow**
+```
+Blogs Home
+├─ Featured blogs carousel
+├─ Category tabs (Technical, Experience, Career, Campus Life)
+├─ Sort (Recent, Trending, Most Upvoted)
+├─ Blog cards (cover image, title, excerpt, author)
+│
+Click Blog
+└─→ Blog Details
+    ├─ Cover image
+    ├─ Author info with follow option
+    ├─ Full content (markdown rendered)
+    ├─ Upvote/downvote buttons
+    ├─ Comment section
+    ├─ Related blogs
+    └─ Share options
+
+Write Blog Button
+└─→ Blog Editor
+    ├─ Rich text editor (markdown support)
+    ├─ Cover image upload
+    ├─ Title, excerpt, tags
+    ├─ Category selection
+    ├─ Save as draft / Publish
+    └─ Preview mode
+```
+
+#### **Professor Review Flow**
+```
+Professors Page
+├─ Branch filter
+├─ Search professors
+├─ Professor cards (name, rating, department)
+│
+Click Professor
+└─→ Professor Details
+    ├─ Overall ratings breakdown
+    ├─ Subject-wise ratings
+    ├─ Anonymous reviews list
+    ├─ Filters (Subject, Year)
+    └─ Write Review button
+
+Write Review
+└─→ Review Form
+    ├─ Select subject taught
+    ├─ Rating sliders (Teaching, Accessibility, Grading, Content)
+    ├─ Yes/No toggles (Would take again, Attendance mandatory)
+    ├─ Anonymous text review
+    └─ Submit for moderation
+```
+
+#### **Study Groups Flow**
+```
+Study Groups Page
+├─ Search & filter (Subject, Active groups)
+├─ Create Group button
+├─ Group cards (name, subject, member count)
+│
+Click Group
+└─→ Group Details
+    ├─ Group info
+    ├─ Members list
+    ├─ Chat window
+    ├─ Shared resources
+    ├─ Upcoming sessions
+    └─ Join/Leave button
+
+Create Group
+└─→ Group Form
+    ├─ Group name, description
+    ├─ Subject selection
+    ├─ Max members
+    ├─ Privacy (Public/Private)
+    └─ Create → Generate join code (if private)
+
+Inside Group
+└─→ Group Chat
+    ├─ Real-time messaging
+    ├─ File sharing
+    ├─ Schedule session button
+    └─ Group settings (admin only)
+```
+
+#### **CGPA Calculator Flow**
+```
+CGPA Calculator Page
+├─ View all semester records
+├─ Overall CGPA display
+├─ Add Semester button
+│
+Add Semester
+└─→ Semester Form
+    ├─ Semester selection
+    ├─ Subject rows (Subject, Grade, Credits)
+    ├─ Add subject button
+    ├─ Calculate SGPA
+    └─ Save → Updates CGPA
+
+Target Calculator
+└─→ Goal Form
+    ├─ Target CGPA input
+    ├─ Remaining semesters
+    └─ Shows required SGPA per semester
+```
+
+#### **Admin Dashboard Flow**
+```
+Admin Dashboard
+├─ Overview stats cards
+├─ Pending approvals (count)
+├─ Recent reports
+├─ Quick actions
+│
+Pending Approvals
+└─→ Approval Queue
+    ├─ Tabs (Notes, PYQs, Books, Reviews, Opportunities)
+    ├─ Items list with preview
+    └─ Action buttons (Approve/Reject with reason)
+
+Reports Management
+└─→ Reports List
+    ├─ Filter by type, status
+    ├─ Report cards with context
+    └─→ Report Details
+        ├─ Reported content preview
+        ├─ Reporter reason
+        ├─ Action options (Dismiss/Remove content/Warn user)
+        └─ Resolution notes
+
+Analytics
+└─→ Analytics Dashboard
+    ├─ User growth charts
+    ├─ Content upload trends
+    ├─ Tool usage statistics
+    ├─ Popular content leaderboards
+    └─ Export reports
+```
+
+### 5.4 Mobile Responsive Considerations
+
+**Breakpoints:**
+- Mobile: < 640px
+- Tablet: 640px - 1024px
+- Desktop: > 1024px
+
+**Mobile Adaptations:**
+- Bottom navigation bar for key sections
+- Hamburger menu for secondary navigation
+- Swipe gestures for cards/images
+- Simplified filters (drawer/modal)
+- Touch-optimized buttons and inputs
+- Collapsible sections for content-heavy pages
+
+---
+
+## 6. Security & Authentication Architecture
+
+### 6.1 Authentication Flow
+
+```
+Registration → Email Verification → JWT Token Generation
+
+JWT Token Structure:
+{
+  Access Token (15 min expiry):
+    - userId
+    - email
+    - role
+    - sessionId
+  
+  Refresh Token (7 days expiry):
+    - userId
+    - sessionId
+    - device info
+}
+
+Token Storage:
+- Access Token: localStorage (with secure flag simulation)
+- Refresh Token: httpOnly cookie
+```
+
+### 6.2 Authorization Levels
+
+```
+Role-Based Access Control (RBAC):
+
+Student:
+  - All core features
+  - Create content
+  - View approved content
+  - Review and rate
+
+Moderator:
+  - Student permissions
+  - Approve/reject content
+  - Handle reports
+  - View moderation queue
+
+Admin:
+  - Moderator permissions
+  - User management
+  - System configuration
+  - Analytics access
+  - Delete any content
+```
+
+### 6.3 Security Measures
+
+```
+1. Input Validation:
+   - Server-side validation for all inputs
+   - XSS protection (sanitize HTML)
+   - SQL injection prevention (parameterized queries)
+   - File upload validation (type, size, malware scan)
+
+2. Rate Limiting:
+   - Authentication endpoints: 5 requests/15 min
+   - API endpoints: 100 requests/15 min per user
+   - File uploads: 10 requests/hour per user
+   - Search: 60 requests/min per user
+
+3. Data Protection:
+   - Password hashing: bcrypt (10 rounds)
+   - Sensitive data encryption: AES-256
+   - HTTPS enforcement
+   - CORS configuration
+   - CSP headers
+
+4. Session Management:
+   - Redis-based sessions
+   - Session timeout: 7 days
+   - Concurrent session limit: 3 devices
+   - Activity-based session refresh
+
+5. File Security:
+   - Virus scanning on upload
+   - File type validation
+   - Size limits (Notes: 50MB, Images: 5MB)
+   - Signed URLs for downloads (1-hour expiry)
+   - CDN with access controls
+```
+
+---
+
+## 7. Cloud Migration Strategy
+
+### 7.1 Local Development Setup
+
+```yaml
+# docker-compose.yml
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: iiitm_insight
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  mongodb:
+    image: mongo:6
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  elasticsearch:
+    image: elasticsearch:8.8.0
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./client/build:/usr/share/nginx/html
+
+  server:
+    build:
+      context: ./server
+      dockerfile: ../docker/Dockerfile.server
+    environment:
+      - NODE_ENV=development
+    ports:
+      - "5000:5000"
+    depends_on:
+      - postgres
+      - mongodb
+      - redis
+      - elasticsearch
+    volumes:
+      - ./server:/app
+      - /app/node_modules
+
+volumes:
+  postgres_data:
+  mongodb_data:
+  redis_data:
+  elasticsearch_data:
+```
+
+### 7.2 Cloud Architecture (AWS Example)
+
+```
+Proposed AWS Architecture for Scaling:
+
+┌─────────────────────────────────────────────────────────────┐
+│                         CloudFront CDN                       │
+│                    (Static assets + API)                     │
+└─────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────┐
+│                    Application Load Balancer                 │
+└─────────────────────────────────────────────────────────────┘
+                              │
+        ┌─────────────────────┴─────────────────────┐
+        │                                           │
+┌───────────────────┐                    ┌──────────────────┐
+│   ECS/Fargate     │                    │   S3 Bucket      │
+│   (API Servers)   │────────────────────│   (File Storage) │
+│   Auto-scaling    │                    └──────────────────┘
+└───────────────────┘
+        │
+        ├─→ RDS PostgreSQL (Multi-AZ)
+        ├─→ DocumentDB (MongoDB compatible)
+        ├─→ ElastiCache Redis (Cluster mode)
+        ├─→ OpenSearch (Elasticsearch compatible)
+        └─→ SQS (Job Queue)
+
+Additional Services:
+- AWS SES: Email notifications
+- CloudWatch: Monitoring & logs
+- AWS WAF: Web application firewall
+- AWS Secrets Manager: Credentials
+- Route 53: DNS management
+- AWS Certificate Manager: SSL/TLS
+```
+
+### 7.3 Migration Path
+
+```
+Phase 1: Local Development
+├─ Docker containers for all services
+├─ Environment variables for configuration
+└─ AWS SDK integration (S3 for files)
+
+Phase 2: Staging on Cloud
+├─ Deploy to EC2 or ECS (single instance)
+├─ RDS PostgreSQL (small instance)
+├─ ElastiCache Redis (single node)
+├─ S3 for file storage
+└─ Test full functionality
+
+Phase 3: Production Scaling
+├─ ECS with auto-scaling
+├─ Multi-AZ database deployment
+├─ Redis cluster
+├─ CloudFront CDN
+├─ Load balancer setup
+└─ Monitoring & alerting
+
+Phase 4: Optimization
+├─ Database read replicas
+├─ Caching strategy refinement
+├─ CDN optimization
+└─ Cost optimization
+```
+
+---
+
+## 8. Performance Optimization Strategies
+
+### 8.1 Database Optimization
+
+```sql
+-- Indexing strategy
+CREATE INDEX CONCURRENTLY idx_notes_composite 
+ON notes(subject_id, semester, approval_status, created_at DESC);
+
+CREATE INDEX CONCURRENTLY idx_users_search 
+ON users USING gin(to_tsvector('english', full_name || ' ' || roll_number));
+
+CREATE INDEX CONCURRENTLY idx_marketplace_active 
+ON marketplace_listings(status, category, created_at DESC) 
+WHERE status = 'active';
+
+-- Partitioning for large tables
+CREATE TABLE activity_feeds_2024 PARTITION OF activity_feeds
+FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+
+-- Materialized views for analytics
+CREATE MATERIALIZED VIEW trending_notes AS
+SELECT n.id, n.title, n.subject_id, n.download_count, n.view_count,
+       (n.download_count * 2 + n.view_count) AS trend_score
+FROM notes n
+WHERE n.approval_status = 'approved'
+  AND n.created_at > NOW() - INTERVAL '30 days'
+ORDER BY trend_score DESC
+LIMIT 100;
+
+REFRESH MATERIALIZED VIEW CONCURRENTLY trending_notes;
+```
+
+### 8.2 Caching Strategy
+
+```javascript
+// Multi-layer caching architecture
+
+// Layer 1: In-memory cache (Node.js)
+const NodeCache = require('node-cache');
+const memoryCache = new NodeCache({ stdTTL: 300 }); // 5 minutes
+
+// Layer 2: Redis cache
+const cache = {
+  // User profile (15 min TTL)
+  user: (userId) => `cache:user:${userId}`,
+  
+  // Feed cache (5 min TTL)
+  feed: (userId, page) => `cache:feed:${userId}:${page}`,
+  
+  // Trending content (1 hour TTL)
+  trending: (type) => `cache:trending:${type}`,
+  
+  // Search results (10 min TTL)
+  search: (query, filters) => `cache:search:${hashQuery(query, filters)}`,
+  
+  // Static content (24 hours TTL)
+  static: (key) => `cache:static:${key}`
+};
+
+// Layer 3: CDN caching (CloudFront)
+// - Static assets: 1 year
+// - User-uploaded files: 1 month
+// - API responses (GET only): 5 minutes
+```
+
+### 8.3 Query Optimization
+
+```javascript
+// Pagination with cursor-based approach for large datasets
+async function getFeedPosts(userId, cursor, limit = 20) {
+  const query = `
+    SELECT p.*, u.full_name, u.profile_picture_url,
+           (SELECT COUNT(*) FROM post_likes WHERE post_id = p.id) as like_count
+    FROM feed_posts p
+    JOIN users u ON p.author_id = u.id
+    WHERE p.status = 'active'
+      ${cursor ? `AND p.created_at < $1` : ''}
+    ORDER BY p.created_at DESC
+    LIMIT $${cursor ? 2 : 1}
+  `;
+  
+  const params = cursor ? [cursor, limit] : [limit];
+  return await db.query(query, params);
+}
+
+// Batch loading to prevent N+1 queries (DataLoader pattern)
+const DataLoader = require('dataloader');
+
+const userLoader = new DataLoader(async (userIds) => {
+  const users = await User.findAll({ where: { id: userIds } });
+  return userIds.map(id => users.find(user => user.id === id));
+});
+```
+
+### 8.4 File Upload Optimization
+
+```javascript
+// Direct S3 upload with pre-signed URLs
+
+async function generateUploadUrl(userId, filename, fileType) {
+  const s3 = new AWS.S3();
+  const key = `uploads/${userId}/${Date.now()}-${filename}`;
+  
+  const params = {
+    Bucket: process.env.S3_BUCKET,
+    Key: key,
+    ContentType: fileType,
+    Expires: 300, // 5 minutes
+    ACL: 'private'
+  };
+  
+  const uploadUrl = await s3.getSignedUrlPromise('putObject', params);
+  
+  return {
+    uploadUrl,
+    key,
+    downloadUrl: `${process.env.CDN_URL}/${key}`
+  };
+}
+
+// Client-side chunked upload for large files
+// Using tus protocol or multipart upload
+```
+
+---
+
+## 9. Monitoring & Logging
+
+### 9.1 Logging Strategy
+
+```javascript
+// Winston logger configuration
+
+const winston = require('winston');
+
+const logger = winston.createLogger({
+  level: process.env.LOG_LEVEL || 'info',
+  format: winston.format.combine(
+    winston.format.timestamp(),
+    winston.format.errors({ stack: true }),
+    winston.format.json()
+  ),
+  transports: [
+    // Console for development
+    new winston.transports.Console({
+      format: winston.format.combine(
+        winston.format.colorize(),
+        winston.format.simple()
+      )
+    }),
+    // File for errors
+    new winston.transports.File({ 
+      filename: 'logs/error.log', 
+      level: 'error' 
+    }),
+    // File for all logs
+    new winston.transports.File({ 
+      filename: 'logs/combined.log' 
+    })
+  ]
+});
+
+// Structured logging
+logger.info('User logged in', {
+  userId: user.id,
+  email: user.email,
+  ipAddress: req.ip,
+  userAgent: req.headers['user-agent']
+});
+```
+
+### 9.2 Monitoring Metrics
+
+```javascript
+// Key metrics to track:
+
+Application Metrics:
+- Request rate (requests/second)
+- Response time (P50, P95, P99)
+- Error rate (4xx, 5xx)
+- Active users (real-time)
+
+Business Metrics:
+- Daily/monthly active users
+- Content upload rate
+- Marketplace transactions
+- Tool usage frequency
+- User engagement rate
+
+Infrastructure Metrics:
+- CPU usage
+- Memory usage
+- Database connections
+- Cache hit rate
+- Queue length
+
+Custom Events:
+- User registration
+- Content approval/rejection
+- File downloads
+- Search queries
+- Report submissions
+```
+
+---
+
+## 10. Testing Strategy
+
+```
+Testing Pyramid:
+
+├─ Unit Tests (70%)
+│  ├─ Service layer functions
+│  ├─ Utility functions
+│  ├─ Validators
+│  └─ Business logic
+│
+├─ Integration Tests (20%)
+│  ├─ API endpoints
+│  ├─ Database operations
+│  ├─ External service integrations
+│  └─ Authentication flow
+│
+└─ E2E Tests (10%)
+   ├─ Critical user journeys
+   ├─ Registration → Note upload → Approval
+   ├─ Marketplace listing → Transaction
+   └─ Admin moderation workflow
+
+Tools:
+- Jest for unit tests
+- Supertest for API tests
+- Cypress for E2E tests
+- Test coverage target: 80%
+```
+
+---
+
+This architecture provides a solid foundation for the IIITM Insight platform with clear separation of concerns, scalability considerations, and a well-defined path from local development to cloud deployment. The modular design allows for incremental development following the phased approach outlined in the original requirements.

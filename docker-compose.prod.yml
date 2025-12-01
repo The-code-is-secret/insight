@@ -1,0 +1,82 @@
+version: '3.8'
+
+# Production overrides for docker-compose.yml
+services:
+  postgres:
+    restart: always
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # Use named volume in production
+    volumes:
+      - postgres_data_prod:/var/lib/postgresql/data
+
+  mongodb:
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGODB_USER:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_PASSWORD}
+    volumes:
+      - mongodb_data_prod:/data/db
+
+  redis:
+    restart: always
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - redis_data_prod:/data
+
+  elasticsearch:
+    restart: always
+    volumes:
+      - elasticsearch_data_prod:/usr/share/elasticsearch/data
+
+  server:
+    build:
+      context: ./server
+      dockerfile: ../docker/Dockerfile.server
+      target: production
+    restart: always
+    environment:
+      - NODE_ENV=production
+    volumes:
+      # Only mount uploads, not source code
+      - ./server/uploads:/app/uploads:rw
+      - ./server/logs:/app/logs:rw
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  client:
+    build:
+      context: ./client
+      dockerfile: ../docker/Dockerfile.client
+      target: production
+    restart: always
+    # No volumes needed in production
+
+  nginx:
+    restart: always
+    volumes:
+      - ./docker/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/ssl:/etc/nginx/ssl:ro
+      - /var/log/nginx:/var/log/nginx
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data_prod:
+    driver: local
+  mongodb_data_prod:
+    driver: local
+  redis_data_prod:
+    driver: local
+  elasticsearch_data_prod:
+    driver: local
+
+networks:
+  iiitm-network:
+    driver: bridge
